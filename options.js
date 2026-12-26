@@ -3,19 +3,22 @@ const form = $('form');
 const message = $('#message');
 const servers = $('#servers');
 const rules = $('#rules');
+const changes = $('#changes');
+const transfer = $('#transfer');
+let noticeTimer;
 let dirty = false;
 let savedProfile, savedFields;
 let saving = false;
 
 function updateBar() {
   const active = $('#rulesEnabled').checked;
-  $('#changes').classList.toggle('dirty', dirty);
+  changes.hidden = !dirty;
   $('#discard').hidden = !dirty || saving;
   $('#save').disabled = !dirty || saving;
   $('#save').textContent = saving ? 'Сохранение…' : active ? 'Сохранить и применить' : 'Сохранить';
-  $('#saveState').textContent = dirty
-    ? active ? 'Есть изменения. Пока действуют сохранённые правила.' : 'Есть изменения. После сохранения правила останутся выключены.'
-    : active ? 'Правила включены. Все изменения сохранены.' : 'Правила выключены. Для запуска отметь «Использовать правила».';
+  $('#saveState').textContent = active
+    ? 'Изменения всего профиля вступят в силу сразу.'
+    : 'Сохранится весь профиль. Правила останутся выключены.';
 }
 
 function restore(profile) {
@@ -34,11 +37,17 @@ window.addEventListener('beforeunload', event => {
 });
 
 function status(text, error = false) {
+  clearTimeout(noticeTimer);
+  const target = dirty ? changes : $('#notice');
+  if (message.parentElement !== target) target.append(message);
+  if (!dirty && text) noticeTimer = setTimeout(() => { message.textContent = ''; }, error ? 8000 : 3500);
   message.className = error ? 'error' : '';
   message.textContent = text;
 }
 
-function changed() {
+// One set of actions saves the entire profile, wherever the last edit happened.
+function changed(anchor) {
+  if (changes.parentElement !== anchor) anchor.append(changes);
   dirty = JSON.stringify(readFields()) !== savedFields;
   status('');
   updateBar();
@@ -64,7 +73,7 @@ function addServer(data) {
     }
   }
   update();
-  fields.type.onchange = () => { update(); changed(); };
+  fields.type.onchange = () => { update(); changed(row); };
   // Do not silently reuse a saved secret on a different endpoint.
   fields.host.oninput = fields.port.oninput = () => { fields.password.value = ''; };
   fields.id.oninput = () => {
@@ -78,11 +87,16 @@ function addServer(data) {
       if (select.selectedIndex === index) return status('Сначала измени связанные маршруты.', true);
     }
     for (const select of rules.querySelectorAll('select')) select.remove(index);
-    row.remove();
-    changed();
+    removeRow(row);
   };
   servers.append(row);
   for (const select of rules.querySelectorAll('select')) select.add(new Option(data.id));
+}
+
+function removeRow(row) {
+  const anchor = row.nextElementSibling || row.previousElementSibling || row.closest('section');
+  row.remove();
+  changed(anchor);
 }
 
 function names() {
@@ -98,17 +112,18 @@ function addRule(data) {
   const [up, down, remove] = row.querySelectorAll('button');
   up.onclick = () => {
     if (row.previousElementSibling) rules.insertBefore(row, row.previousElementSibling);
-    changed();
+    changed(row);
   };
   down.onclick = () => {
     if (row.nextElementSibling) rules.insertBefore(row.nextElementSibling, row);
-    changed();
+    changed(row);
   };
-  remove.onclick = () => { row.remove(); changed(); };
+  remove.onclick = () => removeRow(row);
   rules.append(row);
 }
 
 function render(profile) {
+  transfer.append(changes);
   servers.replaceChildren();
   rules.replaceChildren();
   profile.proxies.forEach(addServer);
@@ -214,14 +229,23 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.enabled || changes.rulesEnabled || changes.selected))
     action(async () => showRoute(await chrome.runtime.sendMessage({ type: 'list' })))();
 });
-servers.oninput = rules.oninput = changed;
+servers.oninput = rules.oninput = event => changed(event.target.closest('.row'));
+function beginRow(container, selector) {
+  const row = container.lastElementChild;
+  changed(row);
+  row.querySelector(selector).focus({ preventScroll: true });
+  row.scrollIntoView({ block: 'nearest' });
+}
 $('#addProxy').onclick = () => {
   let index = 1;
   while (names().includes('proxy' + index)) index++;
   addServer({ id: 'proxy' + index, type: 'HTTPS', port: 443 });
-  changed();
+  beginRow(servers, '[name=host]');
 };
-$('#addRule').onclick = () => { addRule({ pattern: '', proxy: names()[1] || 'DIRECT' }); changed(); };
+$('#addRule').onclick = () => {
+  addRule({ pattern: '', proxy: names()[1] || 'DIRECT' });
+  beginRow(rules, 'input');
+};
 $('#save').onclick = action(() => save());
 $('#discard').onclick = () => {
   restore(savedProfile);
@@ -235,10 +259,18 @@ function load(text) {
   const profile = Routing.normalize(input);
   if (dirty && !confirm('Заменить несохранённые изменения импортированным профилем?')) return;
   render(profile);
-  changed();
+  changed(transfer);
   $('#json').value = '';
-  status(dirty ? 'Профиль импортирован. Проверь маршруты и пароли перед сохранением.' : 'Этот профиль уже сохранён.');
+  $('#paste').disabled = true;
+  status(dirty ? 'В черновике прокси — ' + profile.proxies.length + ', правил — ' + profile.rules.length + '.'
+    : 'Этот профиль уже сохранён.');
+  transfer.scrollIntoView({ block: 'nearest' });
 }
+$('#json').oninput = () => { $('#paste').disabled = !$('#json').value.trim(); };
+$('#json').onkeydown = event => {
+  if (event.key === 'Enter') $('#paste').click();
+};
+$('#chooseFile').onclick = () => $('#file').click();
 $('#paste').onclick = action(() => load($('#json').value));
 $('#file').onchange = action(async () => {
   const [file] = $('#file').files;

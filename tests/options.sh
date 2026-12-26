@@ -34,6 +34,7 @@ async function testEditor() {
   check(!$('#editor').inert && $('#save').disabled, 'initial');
   await click('#addRule');
   check(!$('#save').disabled && !$('#discard').hidden, 'dirty');
+  check($('#rules .row').contains($('#save')), 'save by rule');
   await click('#save');
   check($('#message').classList.contains('error') && !$('#save').disabled, 'validation');
   const pattern = $('#rules input');
@@ -44,10 +45,15 @@ async function testEditor() {
   await click('#rulesEnabled');
   check(state.rulesEnabled && $('#save').textContent === 'Сохранить и применить', 'enable');
   await click('#addProxy');
+  check($('#servers .row').contains($('#save')), 'save by proxy');
   await click('#discard');
   check(!$('#servers input') && $('#save').disabled, 'discard');
   $('#json').value = JSON.stringify({ version: 1, proxies: [], rules: [{pattern: '.demo.test', proxy: 'DIRECT'}] });
+  $('#import').open = true;
+  $('#json').dispatchEvent(new Event('input'));
   await click('#paste');
+  check($('#transfer').contains($('#save')) && !$('#changes').hidden, 'save by import');
+  check($('#paste').getBoundingClientRect().bottom < $('#chooseFile').getBoundingClientRect().top, 'separate file import');
   check(state.profile.rules[0].pattern === 'example.org' && !$('#save').disabled, 'import preview');
   await click('#save');
   check(state.profile.rules[0].pattern === '.demo.test' && state.rulesEnabled, 'apply');
@@ -64,6 +70,18 @@ async function testEditor() {
   field.dispatchEvent(new Event('input', {bubbles:true}));
   await click('#rulesEnabled');
   check(state.rulesEnabled && state.profile.rules.length === 2 && $('#save').disabled, 'save and enable');
+  await click('#rules .row:last-child [title="Выше"]');
+  check($('#rules .row').contains($('#save')), 'save follows moved rule');
+  await click('#rules .row [title="Удалить правило"]');
+  check(!$('#changes').hidden && $('#rules .row').contains($('#save')), 'save survives delete');
+  await click('#discard');
+  check($('#changes').hidden && $('#rules').children.length === 2, 'restore deleted rule');
+  const transferData = new DataTransfer();
+  transferData.items.add(new File([JSON.stringify(Routing.empty)], 'empty.json'));
+  $('#file').files = transferData.files;
+  await $('#file').onchange();
+  check($('#transfer').contains($('#save')) && !$('#changes').hidden && !$('#rules input'), 'file preview');
+  await click('#discard');
 }
 testEditor().then(() => document.body.textContent = 'EDITOR_PASS',
   error => document.body.textContent = 'EDITOR_FAIL ' + error.message);

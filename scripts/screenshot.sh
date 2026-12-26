@@ -21,8 +21,24 @@ chrome.runtime = {
     profiles: [{ name: 'Дом', port: 1081 }, { name: 'Офис', port: 1082 }]
   })
 };
+window.addEventListener('load', () => {
+  if (location.search === '?import') {
+    document.querySelector('#import').open = true;
+    const input = document.querySelector('#json');
+    input.value = JSON.stringify({ version: 1,
+      proxies: [{ id: 'office', type: 'HTTPS', host: 'proxy.example.org', port: 443 }],
+      rules: [{ pattern: '.example.org', proxy: 'office' }]
+    });
+    input.dispatchEvent(new Event('input'));
+    document.querySelector('#paste').click();
+    return;
+  }
+  const field = document.querySelector('#rules .row:last-child input');
+  field.value = '.video.example.com';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+});
 JS
 mkdir -p docs/store
-"$chrome" --headless --use-mock-keychain --disable-background-networking --no-first-run --no-default-browser-check \
-  --user-data-dir="$tmp/profile" --window-size=1280,800 --force-device-scale-factor=1 \
-  --screenshot="$PWD/docs/store/options.png" "file://$tmp/options.html"
+"$chrome" --headless --virtual-time-budget=1000 --run-all-compositor-stages-before-draw --use-mock-keychain --disable-background-networking --no-first-run --no-default-browser-check \
+  --user-data-dir="$tmp/profile" --window-size="${SIZE:-1280,800}" --force-device-scale-factor=1 \
+  --screenshot="${OUTPUT:-$PWD/docs/store/options.png}" "file://$tmp/options.html${VIEW:-}"

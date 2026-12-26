@@ -14,7 +14,7 @@
   li,.row,form {margin-top:12px} li span {flex:1;overflow-wrap:anywhere}
   input,button,select {box-sizing:border-box;font:inherit;padding:8px 10px;border:1px solid #80889488;border-radius:7px;min-width:0}
   button,summary,select {cursor:pointer} button:hover {border-color:currentColor}
-  button:disabled {cursor:default;opacity:.55}
+  button:disabled {cursor:default;color:GrayText;background:transparent}
   #modes {display:flex;flex-wrap:wrap;gap:16px;align-items:center}
   #modes label {flex:auto;font-size:15px;cursor:pointer}
   #modes input {accent-color:#195ab3;vertical-align:middle;width:18px;height:18px}
@@ -23,17 +23,29 @@
   label input:not([type=checkbox]),label select {display:block;width:100%;margin-top:4px;font-size:15px}
   .wide {flex:2 1 150px}.port {flex:0 1 94px}
   .row,form {align-items:end} .row {padding:10px;background:#8088940e;border-radius:10px}
-  #changes {position:sticky;top:0;z-index:2;background:Canvas;padding:10px 0;border-block:1px solid #8885}
-  #changes .bar {justify-content:flex-start}
-  #changes strong {flex:1 1 210px;font-weight:500}
-  #changes.dirty {border-color:var(--accent)}
-  .dirty strong {color:var(--accent)}
-  button.primary:disabled {color:inherit;background:transparent;border-color:#8888}
-  #message {padding:8px 0 0;color:var(--accent);margin:0;opacity:1}
+  #changes {flex:1 0 100%;min-width:0;scroll-margin:12px}
+  #changes .bar {justify-content:flex-end;gap:8px}
+  #changes strong {flex:1 1 220px;font-size:14px;font-weight:500;color:var(--accent)}
+  .row:has(#changes:not([hidden])) {outline:1px solid var(--accent)}
+  section > #changes,#transfer > #changes {margin-top:14px}
+  #message {margin:8px 0 0;color:var(--accent);opacity:1}
   #message:empty {display:none}
   #message.error {color:light-dark(#a62316,#ff9084)}
+  #notice {position:fixed;bottom:16px;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;z-index:2}
+  #notice #message:not(:empty) {background:Canvas;box-shadow:0 3px 20px #0002;border:1px solid #8886;border-radius:10px;padding:10px 16px}
+  .source {display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:12px 0}
+  .source label {flex:1 1 240px}
+  .source button {margin-left:auto}
+  #fileName {flex:1;overflow-wrap:anywhere}
   summary {font-weight:600} .actions {display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
-  input[type=file] {max-width:100%}
+  @media(max-width:560px) {
+    #changes .bar {display:grid;grid-template-columns:1fr}
+    #changes button,.source button {width:100%}
+    #changes #save {grid-row:2}
+    #rules .wide {flex:1 1 100%}
+    #rules select {min-width:0}
+    #modes {gap:10px}
+  }
   @media(max-width:700px){label {flex-basis:40%} header {gap:18px}}
 </style>
 <header>
@@ -45,9 +57,10 @@
   </div>
 </header>
 <p id="route" aria-live="polite"></p>
-<div id="changes">
+<div id="notice"></div>
+<div id="changes" hidden>
   <div class="bar">
-    <strong id="saveState" role="status">Загрузка правил…</strong>
+    <strong id="saveState" role="status"></strong>
     <button id="discard" hidden>Отменить изменения</button>
     <button class="primary" id="save" disabled>Сохранить</button>
   </div>
@@ -66,11 +79,24 @@
   <code>*.example.com</code> — только поддомены, <code>*</code> — все. Можно добавить <code>:8443</code>.</p>
   <div id="rules"></div>
 </section>
+<div id="transfer">
+<details id="import">
+  <summary>Импорт профиля</summary>
+  <p>Выбери один способ. Загрузка заменит черновик. Проверь серверы и пароли перед сохранением.</p>
+  <div class="source">
+    <label>Строка JSON<input id="json" type="password" autocomplete="off" placeholder="Вставь JSON"></label>
+    <button id="paste" disabled>Загрузить из строки</button>
+  </div>
+  <div class="source">
+    <span>Или загрузи файл JSON</span>
+    <input id="file" type="file" hidden accept=".json,application/json">
+    <button id="chooseFile">Выбрать файл…</button>
+  </div>
+</details>
+</div>
 <details>
-  <summary>Импорт и экспорт профиля правил</summary>
-  <p>Импорт заменит черновик. Экспорт использует текущие поля без сохранения. Проверь адреса серверов перед сохранением. Используй только доверенные профили.</p>
-  <label>Строка JSON<input id="json" type="password" autocomplete="off" placeholder="Вставь профиль"></label>
-  <div class="actions"><button id="paste">Загрузить строку</button><input id="file" type="file" aria-label="Импорт JSON" accept=".json,application/json"></div>
+  <summary>Экспорт профиля</summary>
+  <p>В JSON попадут текущие поля, включая несохранённые изменения.</p>
   <label><input type="checkbox" id="secrets"> Включить пароли в экспорт открытым текстом</label>
   <div class="actions"><button id="copy">Копировать JSON</button><button id="download">Скачать JSON</button></div>
 </details>
