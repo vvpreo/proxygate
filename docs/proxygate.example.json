@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "proxies": [
+    {
+      "id": "office",
+      "type": "HTTPS",
+      "host": "proxy.example.net",
+      "port": 443,
+      "username": "demo",
+      "password": ""
+    },
+    {
+      "id": "home",
+      "type": "SOCKS5",
+      "host": "127.0.0.1",
+      "port": 1081
+    }
+  ],
+  "rules": [
+    { "pattern": "public.example.com", "proxy": "DIRECT" },
+    { "pattern": ".example.com", "proxy": "office" },
+    { "pattern": "video.example.org:8443", "proxy": "home" }
+  ]
+}
