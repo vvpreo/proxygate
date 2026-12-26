@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "ProxyGate",
+  "version": "1.1.0",
+  "description": "Переключает профиль Chrome между SSH-туннелем и обычными настройками сети.",
+  "permissions": [
+    "proxy",
+    "privacy",
+    "storage",
+    "contextMenus",
+    "alarms"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Проверяю настройки прокси"
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "options_page": "options.html",
+  "minimum_chrome_version": "120",
+  "host_permissions": [
+    "https://get.geojs.io/*"
+  ]
+}
