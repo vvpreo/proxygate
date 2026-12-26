@@ -4,6 +4,34 @@ const message = $('#message');
 const servers = $('#servers');
 const rules = $('#rules');
 let dirty = false;
+let savedProfile, savedFields;
+let saving = false;
+
+function updateBar() {
+  const active = $('#rulesEnabled').checked;
+  $('#changes').classList.toggle('dirty', dirty);
+  $('#discard').hidden = !dirty || saving;
+  $('#save').disabled = !dirty || saving;
+  $('#save').textContent = saving ? 'Сохранение…' : active ? 'Сохранить и применить' : 'Сохранить';
+  $('#saveState').textContent = dirty
+    ? active ? 'Есть изменения. Пока действуют сохранённые правила.' : 'Есть изменения. После сохранения правила останутся выключены.'
+    : active ? 'Правила включены. Все изменения сохранены.' : 'Правила выключены. Для запуска отметь «Использовать правила».';
+}
+
+function restore(profile) {
+  savedProfile = profile;
+  render(profile);
+  savedFields = JSON.stringify(readFields());
+  dirty = false;
+  $('#editor').inert = false;
+  updateBar();
+}
+
+window.addEventListener('beforeunload', event => {
+  if (!dirty) return;
+  event.preventDefault();
+  event.returnValue = true;
+});
 
 function status(text, error = false) {
   message.className = error ? 'error' : '';
@@ -11,8 +39,9 @@ function status(text, error = false) {
 }
 
 function changed() {
-  dirty = true;
-  status('Есть несохранённые изменения.');
+  dirty = JSON.stringify(readFields()) !== savedFields;
+  status('');
+  updateBar();
 }
 
 function action(fn) {
@@ -35,7 +64,7 @@ function addServer(data) {
     }
   }
   update();
-  fields.type.onchange = update;
+  fields.type.onchange = () => { update(); changed(); };
   // Do not silently reuse a saved secret on a different endpoint.
   fields.host.oninput = fields.port.oninput = () => { fields.password.value = ''; };
   fields.id.oninput = () => {
@@ -87,7 +116,7 @@ function render(profile) {
   $('#secrets').checked = false;
 }
 
-function draft(includePasswords = true) {
+function readFields() {
   const proxies = [...servers.children].map(row => {
     const p = Object.fromEntries([...row.querySelectorAll('[name]')].map(el => [el.name, el.value]));
     p.id = p.id.trim();
@@ -99,7 +128,11 @@ function draft(includePasswords = true) {
     pattern: row.querySelector('input').value,
     proxy: ids[row.querySelector('select').selectedIndex]
   }));
-  return Routing.normalize({ version: 1, proxies, rules: routes }, includePasswords);
+  return { version: 1, proxies, rules: routes };
+}
+
+function draft(includePasswords = true) {
+  return Routing.normalize(readFields(), includePasswords);
 }
 
 async function run(command) {
@@ -122,22 +155,39 @@ async function run(command) {
     row.prepend(label);
     list.append(row);
   }
-  if (command.type === 'list' && !dirty) render(state.profile);
+  if (command.type === 'list' && !dirty && !saving &&
+      JSON.stringify(savedProfile) !== JSON.stringify(state.profile)) restore(state.profile);
   if (command.type === 'add') form.reset();
+  return state;
 }
 
-async function save(activate) {
+async function save(activate = false) {
+  if (!dirty || saving) return;
   const profile = draft();
-  await run({ type: 'save', profile, activate });
-  dirty = false;
-  render(profile);
-  status('Профиль сохранён.');
+  saving = true;
+  $('#editor').inert = true;
+  updateBar();
+  try {
+    const state = await run({ type: 'save', profile, activate });
+    restore(state.profile);
+    if (state.issue) status('Профиль сохранён. ' + state.issue, true);
+    else status(state.rulesEnabled ? 'Изменения применены.' : 'Профиль сохранён без включения правил.');
+  } finally {
+    saving = false;
+    $('#editor').inert = false;
+    updateBar();
+  }
 }
 
-function showRoute({ enabled, rulesEnabled, selected }) {
+function showRoute({ enabled, rulesEnabled, selected, issue }) {
   $('#enabled').checked = enabled;
   $('#rulesEnabled').checked = rulesEnabled;
   $('#off').disabled = !enabled && !rulesEnabled;
+  updateBar();
+  if (issue) {
+    $('#route').textContent = issue;
+    return;
+  }
   const tunnel = 'через SOCKS5 на 127.0.0.1:' + selected;
   $('#route').textContent = rulesEnabled
     ? 'Действуют правила. Остальные сайты — ' + (enabled ? tunnel : 'напрямую') + '.'
@@ -148,15 +198,17 @@ for (const input of $('#modes').querySelectorAll('input')) {
   input.onchange = action(async () => {
     const checked = input.checked;
     input.checked = !checked;
-    if (input.id === 'rulesEnabled' && checked && dirty)
-      throw new Error('Сначала сохрани изменения в правилах.');
+    if (input.id === 'rulesEnabled' && checked && dirty) {
+      if (confirm('Сохранить изменения и включить правила?')) await save(true);
+      return;
+    }
     await run({ type: 'switch', key: input.id, checked });
     if (!dirty) status('');
   });
 }
 $('#off').onclick = action(async () => {
   await run({ type: 'off' });
-  status(dirty ? 'Отключено. Есть несохранённые изменения.' : 'Отключено.');
+  status('');
 });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes.enabled || changes.rulesEnabled || changes.selected))
@@ -170,17 +222,22 @@ $('#addProxy').onclick = () => {
   changed();
 };
 $('#addRule').onclick = () => { addRule({ pattern: '', proxy: names()[1] || 'DIRECT' }); changed(); };
-$('#save').onclick = action(() => save(false));
-$('#activate').onclick = action(() => save(true));
+$('#save').onclick = action(() => save());
+$('#discard').onclick = () => {
+  restore(savedProfile);
+  status('Изменения отменены.');
+};
 
 function load(text) {
   let input;
   try { input = JSON.parse(text); }
   catch { throw new Error('Не удалось прочитать JSON. Проверь формат.'); }
-  render(Routing.normalize(input));
-  dirty = true;
+  const profile = Routing.normalize(input);
+  if (dirty && !confirm('Заменить несохранённые изменения импортированным профилем?')) return;
+  render(profile);
+  changed();
   $('#json').value = '';
-  status('Профиль загружен в редактор. Проверь маршруты и пароли перед сохранением.');
+  status(dirty ? 'Профиль импортирован. Проверь маршруты и пароли перед сохранением.' : 'Этот профиль уже сохранён.');
 }
 $('#paste').onclick = action(() => load($('#json').value));
 $('#file').onchange = action(async () => {

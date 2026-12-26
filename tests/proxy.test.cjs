@@ -323,3 +323,26 @@ test('Version 1.2 rules migrate without enabling the default tunnel', async t =>
     assert.equal(b.requests.length, 0);
   }
 });
+
+test('Saving rules distinguishes stored changes from active routes and rejects invalid edits', async t => {
+  const saved = {};
+  const b = browser(t, saved);
+  await b.settle();
+  const inactive = await b.send({ type: 'save', profile });
+  assert.equal(inactive.rulesEnabled, false);
+  assert.equal(b.proxy.state.value.mode, 'system');
+  const active = await b.send({ type: 'save', profile, activate: true });
+  assert.equal(active.rulesEnabled, true);
+  assert.equal(active.issue, undefined);
+  const previous = b.proxy.state.value.pacScript.data;
+  const invalid = await b.send({ type: 'save', profile: { ...profile, rules: [{pattern: '', proxy: 'edge'}] } });
+  assert.ok(invalid.error);
+  assert.equal(b.proxy.state.value.pacScript.data, previous);
+  assert.equal(saved.profile.rules.length, profile.rules.length);
+  b.proxy.state.levelOfControl = 'controlled_by_other_extensions';
+  b.proxy.set = async () => {};
+  const blocked = await b.send({ type: 'save', profile: { ...profile, rules: [] } });
+  assert.match(blocked.issue, /другое расширение/);
+  assert.equal(saved.profile.rules.length, 0);
+  assert.equal((await b.send('list')).issue, blocked.issue);
+});

@@ -70,7 +70,10 @@ async function handle({ type, port, name, key, checked, profile, activate }) {
   const previous = { ...state };
   const exists = state.profiles.some(item => item.port === port);
   switch (type) {
-    case 'list': return state;
+    case 'list': {
+      const issue = state.rulesEnabled ? await problem(state) : null;
+      return issue ? { ...state, issue } : state;
+    }
     case 'add':
       if (!name || name.length > 40 || !Number.isInteger(port) || port < 1 || port > 65535)
         return { error: 'Укажи название и порт от 1 до 65535.' };
@@ -130,8 +133,8 @@ async function handle({ type, port, name, key, checked, profile, activate }) {
     await chrome.alarms.clear('ip');
   }
   await rebuild(state);
-  await refresh(state, type);
-  return state;
+  const issue = await refresh(state, type);
+  return typeof issue === 'string' ? { ...state, issue } : state;
 }
 
 let pending = Promise.resolve();
@@ -238,7 +241,8 @@ async function refresh(state, type) {
   const issue = await problem(state);
   if (issue) {
     cancelCheck();
-    return warning(issue);
+    await warning(issue);
+    return issue;
   }
   if (state.rulesEnabled) return state.enabled
     ? badge('PAC+', '#6741A5', 'Правила · остальные через ' + description(state))

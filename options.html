@@ -23,7 +23,13 @@
   label input:not([type=checkbox]),label select {display:block;width:100%;margin-top:4px;font-size:15px}
   .wide {flex:2 1 150px}.port {flex:0 1 94px}
   .row,form {align-items:end} .row {padding:10px;background:#8088940e;border-radius:10px}
-  #message {position:sticky;top:0;z-index:1;background:Canvas;padding:8px 0;color:var(--accent);margin:0;opacity:1}
+  #changes {position:sticky;top:0;z-index:2;background:Canvas;padding:10px 0;border-block:1px solid #8885}
+  #changes .bar {justify-content:flex-start}
+  #changes strong {flex:1 1 210px;font-weight:500}
+  #changes.dirty {border-color:var(--accent)}
+  .dirty strong {color:var(--accent)}
+  button.primary:disabled {color:inherit;background:transparent;border-color:#8888}
+  #message {padding:8px 0 0;color:var(--accent);margin:0;opacity:1}
   #message:empty {display:none}
   #message.error {color:light-dark(#a62316,#ff9084)}
   summary {font-weight:600} .actions {display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
@@ -39,7 +45,15 @@
   </div>
 </header>
 <p id="route" aria-live="polite"></p>
-<p id="message" role="status"></p>
+<div id="changes">
+  <div class="bar">
+    <strong id="saveState" role="status">Загрузка правил…</strong>
+    <button id="discard" hidden>Отменить изменения</button>
+    <button class="primary" id="save" disabled>Сохранить</button>
+  </div>
+  <p id="message" role="status"></p>
+</div>
+<div id="editor" inert>
 <section>
   <div class="bar"><h2>Прокси для правил</h2><button id="addProxy">+ Прокси</button></div>
   <p>HTTPS подключается к серверу по TLS. Для локального SOCKS5 нужен только порт.</p>
@@ -51,17 +65,16 @@
   <code>example.com</code> — точный адрес, <code>.example.com</code> — с поддоменами,
   <code>*.example.com</code> — только поддомены, <code>*</code> — все. Можно добавить <code>:8443</code>.</p>
   <div id="rules"></div>
-  <div class="actions"><button class="primary" id="save">Сохранить профиль</button>
-    <button id="activate">Сохранить и включить правила</button></div>
 </section>
 <details>
   <summary>Импорт и экспорт профиля правил</summary>
-  <p>Импорт заменит черновик. Проверь адреса серверов перед сохранением. Используй только доверенные профили.</p>
+  <p>Импорт заменит черновик. Экспорт использует текущие поля без сохранения. Проверь адреса серверов перед сохранением. Используй только доверенные профили.</p>
   <label>Строка JSON<input id="json" type="password" autocomplete="off" placeholder="Вставь профиль"></label>
   <div class="actions"><button id="paste">Загрузить строку</button><input id="file" type="file" aria-label="Импорт JSON" accept=".json,application/json"></div>
   <label><input type="checkbox" id="secrets"> Включить пароли в экспорт открытым текстом</label>
   <div class="actions"><button id="copy">Копировать JSON</button><button id="download">Скачать JSON</button></div>
 </details>
+</div>
 <section>
   <h2>Общий прокси</h2>
   <p>Выбери локальный SOCKS5 на 127.0.0.1. GeoJS проверяет IP только при включённом общем прокси без правил.</p>
