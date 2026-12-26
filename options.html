@@ -15,12 +15,16 @@
   input,button,select {box-sizing:border-box;font:inherit;padding:8px 10px;border:1px solid #80889488;border-radius:7px;min-width:0}
   button,summary,select {cursor:pointer} button:hover {border-color:currentColor}
   button:disabled {cursor:default;opacity:.55}
-  button.primary,[aria-pressed=true] {background:#195ab3;color:white;border-color:#195ab3}
+  #modes {display:flex;flex-wrap:wrap;gap:16px;align-items:center}
+  #modes label {flex:auto;font-size:15px;cursor:pointer}
+  #modes input {accent-color:#195ab3;vertical-align:middle;width:18px;height:18px}
+  button.primary {background:#195ab3;color:white;border-color:#195ab3}
   label {font-size:13px;flex:1 1 94px;min-width:0}
   label input:not([type=checkbox]),label select {display:block;width:100%;margin-top:4px;font-size:15px}
   .wide {flex:2 1 150px}.port {flex:0 1 94px}
   .row,form {align-items:end} .row {padding:10px;background:#8088940e;border-radius:10px}
   #message {position:sticky;top:0;z-index:1;background:Canvas;padding:8px 0;color:var(--accent);margin:0;opacity:1}
+  #message:empty {display:none}
   #message.error {color:light-dark(#a62316,#ff9084)}
   summary {font-weight:600} .actions {display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
   input[type=file] {max-width:100%}
@@ -28,12 +32,13 @@
 </style>
 <header>
   <h1>ProxyGate</h1>
-  <div id="modes" role="group" aria-label="Активный режим">
-    <button data-mode="off">OFF</button>
-    <button data-mode="tunnel">Туннель</button>
-    <button data-mode="rules">Правила</button>
+  <div id="modes" role="group" aria-label="Маршрутизация">
+    <label><input type="checkbox" id="enabled"> Общий прокси</label>
+    <label><input type="checkbox" id="rulesEnabled"> Использовать правила</label>
+    <button id="off">Отключить всё</button>
   </div>
 </header>
+<p id="route" aria-live="polite"></p>
 <p id="message" role="status"></p>
 <section>
   <div class="bar"><h2>Прокси для правил</h2><button id="addProxy">+ Прокси</button></div>
@@ -42,7 +47,7 @@
 </section>
 <section>
   <div class="bar"><h2>Маршруты</h2><button id="addRule">+ Правило</button></div>
-  <p>Первое совпадение сверху определяет маршрут. Остальные запросы идут напрямую.<br>
+  <p>Первое совпадение сверху определяет маршрут. Для остальных действует переключатель «Общий прокси».<br>
   <code>example.com</code> — точный адрес, <code>.example.com</code> — с поддоменами,
   <code>*.example.com</code> — только поддомены, <code>*</code> — все. Можно добавить <code>:8443</code>.</p>
   <div id="rules"></div>
@@ -58,8 +63,8 @@
   <div class="actions"><button id="copy">Копировать JSON</button><button id="download">Скачать JSON</button></div>
 </details>
 <section>
-  <h2>Туннель для всех сайтов</h2>
-  <p>Выбери локальный SOCKS5 на 127.0.0.1. В этом режиме GeoJS получает IP выхода.</p>
+  <h2>Общий прокси</h2>
+  <p>Выбери локальный SOCKS5 на 127.0.0.1. GeoJS проверяет IP только при включённом общем прокси без правил.</p>
   <ul id="list"></ul>
   <form>
     <label class="wide">Название<input name="label" placeholder="Дом" required maxlength="40"></label>

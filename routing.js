@@ -57,7 +57,7 @@ const Routing = (() => {
     return { version: 1, proxies, rules };
   }
 
-  function pac(profile) {
+  function pac(profile, tunnelPort) {
     const routes = new Map([['DIRECT', 'DIRECT']]);
     for (const p of profile.proxies) routes.set(p.id, p.type + ' ' + p.host + ':' + p.port);
     const lines = profile.rules.map(({ pattern, proxy }) => {
@@ -76,7 +76,7 @@ const Routing = (() => {
   var parts = /^([a-z]+):\\/\\/(?:[^/?#@]*@)?(?:\\[[^\\]]+\\]|[^:/?#]+)(?::(\\d+))?/i.exec(url);
   var port = parts && (Number(parts[2]) || ({https:443, wss:443, http:80, ws:80, ftp:21})[parts[1].toLowerCase()]);
 ${lines.join('\n')}
-  return "DIRECT";
+  return ${JSON.stringify(tunnelPort ? "SOCKS5 127.0.0.1:" + tunnelPort : "DIRECT")};
 }`;
   }
   return { empty, normalize, pac };

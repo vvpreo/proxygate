@@ -35,6 +35,7 @@ function browser(t, saved = {}) {
   };
   const rtc = {
     onChange: event(),
+    async clear() { this.setting = undefined; },
     async set(setting) { this.setting = setting; },
     async get() { return this.setting; }
   };
@@ -188,7 +189,7 @@ test('Fresh install is OFF. PAC takes over without polling and survives restarts
   assert.equal(b.requests.length, 0);
   await b.send({ type: 'save', profile });
   assert.equal(b.ui.text, 'OFF');
-  await b.send({ type: 'mode', mode: 'rules' });
+  await b.send({ type: 'switch', key: 'rulesEnabled', checked: true });
   assert.equal(b.proxy.state.value.mode, 'pac_script');
   const pac = b.proxy.state.value.pacScript;
   assert.equal(pac.mandatory, true);
@@ -204,13 +205,14 @@ test('Fresh install is OFF. PAC takes over without polling and survives restarts
   await restarted.settle();
   assert.equal(restarted.ui.text, 'PAC');
   assert.equal(restarted.requests.length, 0);
-  await restarted.send({ type: 'mode', mode: 'tunnel' });
+  await restarted.send({ type: 'switch', key: 'enabled', checked: true });
+  await restarted.send({ type: 'switch', key: 'rulesEnabled', checked: false });
   const request = restarted.requests[0];
-  await restarted.send({ type: 'mode', mode: 'rules' });
+  await restarted.send({ type: 'switch', key: 'rulesEnabled', checked: true });
   assert.ok(request.options.signal.aborted);
   request.respond(sample);
   await restarted.settle();
-  assert.equal(restarted.ui.text, 'PAC');
+  assert.equal(restarted.ui.text, 'PAC+');
 });
 
 test('Generated PAC matches hosts, domain boundaries, precedence and destination ports', () => {
@@ -255,6 +257,69 @@ test('Only the selected HTTPS proxy receives credentials, once per request', asy
   assert.deepEqual(await auth({}), { cancel: true });
   b.proxy.state.levelOfControl = 'controlled_by_other_extensions';
   assert.deepEqual(await auth({ requestId: '43' }), {});
-  await b.send({ type: 'mode', mode: 'off' });
+  await b.send({ type: 'off' });
   assert.deepEqual(await auth({ requestId: '44' }), {});
+});
+
+test('Independent switches, explicit DIRECT exceptions, and one-click shutdown', async t => {
+  const saved = {};
+  const b = browser(t, saved);
+  const example = require('../docs/proxygate.example.json');
+  const route = host => {
+    const find = vm.runInNewContext(b.proxy.state.value.pacScript.data + '\nFindProxyForURL', {
+      dnsDomainIs: (name, suffix) => name.endsWith(suffix)
+    });
+    return find('https://' + host + '/', host);
+  };
+  await b.settle();
+  assert.equal(b.rtc.setting, undefined);
+  await b.send({ type: 'save', profile: example, activate: true });
+  assert.equal(b.ui.text, 'PAC');
+  assert.equal(route('other.test'), 'DIRECT');
+  assert.equal(route('app.example.com'), 'HTTPS proxy.example.net:443');
+  b.chrome.action.onClicked.fire();
+  await b.settle();
+  assert.equal(b.ui.text, 'PAC+');
+  assert.equal(route('other.test'), 'SOCKS5 127.0.0.1:1081');
+  assert.equal(route('public.example.com'), 'DIRECT');
+  assert.equal(route('app.example.com'), 'HTTPS proxy.example.net:443');
+  await b.send('add', 1082, 'Second');
+  assert.equal(route('other.test'), 'SOCKS5 127.0.0.1:1082');
+  assert.equal(b.requests.length, 0);
+  assert.equal(b.alarms.size, 0);
+  b.chrome.contextMenus.onClicked.fire({ menuItemId: 'rulesEnabled', checked: false });
+  await b.settle();
+  assert.equal(b.proxy.state.value.rules.singleProxy.port, 1082);
+  assert.equal(b.requests.length, 1);
+  await b.send({ type: 'switch', key: 'rulesEnabled', checked: true });
+  assert.equal(b.ui.text, 'PAC+');
+  assert.ok(b.requests[0].options.signal.aborted);
+  b.chrome.action.onClicked.fire();
+  await b.settle();
+  assert.equal(b.ui.text, 'PAC');
+  assert.equal(route('other.test'), 'DIRECT');
+  assert.equal(route('app.example.com'), 'HTTPS proxy.example.net:443');
+  b.chrome.contextMenus.onClicked.fire({ menuItemId: 'off' });
+  await b.settle();
+  assert.equal(b.ui.text, 'OFF');
+  assert.equal(b.rtc.setting, undefined);
+  assert.equal(b.proxy.state.value.mode, 'system');
+  assert.equal(saved.enabled, false);
+  assert.equal(saved.rulesEnabled, false);
+  assert.equal(saved.profile.rules.length, 3);
+  const restarted = browser(t, saved);
+  await restarted.settle();
+  assert.equal(restarted.ui.text, 'OFF');
+  assert.equal(restarted.requests.length, 0);
+});
+
+test('Version 1.2 rules migrate without enabling the default tunnel', async t => {
+  for (const enabled of [false, true]) {
+    const b = browser(t, { mode: 'rules', enabled, profile });
+    const state = await b.send('list');
+    assert.equal(state.enabled, false);
+    assert.equal(state.rulesEnabled, enabled);
+    assert.equal(b.ui.text, enabled ? 'PAC' : 'OFF');
+    assert.equal(b.requests.length, 0);
+  }
 });

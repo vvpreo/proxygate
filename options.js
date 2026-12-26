@@ -105,9 +105,7 @@ function draft(includePasswords = true) {
 async function run(command) {
   const state = await chrome.runtime.sendMessage(command);
   if (state.error) throw new Error(state.error);
-  for (const button of $('#modes').children) {
-    button.setAttribute('aria-pressed', String(button.dataset.mode === (state.enabled ? state.mode : 'off')));
-  }
+  showRoute(state);
   const list = $('#list');
   list.replaceChildren();
   for (const { name, port } of state.profiles) {
@@ -130,21 +128,40 @@ async function run(command) {
 
 async function save(activate) {
   const profile = draft();
-  await run({ type: 'save', profile });
+  await run({ type: 'save', profile, activate });
   dirty = false;
   render(profile);
-  if (activate) await run({ type: 'mode', mode: 'rules' });
   status('Профиль сохранён.');
 }
 
-for (const button of $('#modes').children) {
-  button.onclick = action(async () => {
-    const mode = button.dataset.mode;
-    if (mode === 'rules' && dirty) throw new Error('Сначала сохрани изменения в правилах.');
-    await run({ type: 'mode', mode });
-    if (!dirty) status('Режим изменён.');
+function showRoute({ enabled, rulesEnabled, selected }) {
+  $('#enabled').checked = enabled;
+  $('#rulesEnabled').checked = rulesEnabled;
+  $('#off').disabled = !enabled && !rulesEnabled;
+  const tunnel = 'через SOCKS5 на 127.0.0.1:' + selected;
+  $('#route').textContent = rulesEnabled
+    ? 'Действуют правила. Остальные сайты — ' + (enabled ? tunnel : 'напрямую') + '.'
+    : enabled ? 'Все сайты — ' + tunnel + '.' : 'Оба переключателя выключены. Действуют настройки Chrome.';
+}
+
+for (const input of $('#modes').querySelectorAll('input')) {
+  input.onchange = action(async () => {
+    const checked = input.checked;
+    input.checked = !checked;
+    if (input.id === 'rulesEnabled' && checked && dirty)
+      throw new Error('Сначала сохрани изменения в правилах.');
+    await run({ type: 'switch', key: input.id, checked });
+    if (!dirty) status('');
   });
 }
+$('#off').onclick = action(async () => {
+  await run({ type: 'off' });
+  status(dirty ? 'Отключено. Есть несохранённые изменения.' : 'Отключено.');
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && (changes.enabled || changes.rulesEnabled || changes.selected))
+    action(async () => showRoute(await chrome.runtime.sendMessage({ type: 'list' })))();
+});
 servers.oninput = rules.oninput = changed;
 $('#addProxy').onclick = () => {
   let index = 1;

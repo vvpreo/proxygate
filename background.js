@@ -1,20 +1,30 @@
 importScripts('routing.js');
 const HOST = '127.0.0.1';
 const PORT = 1081;
-const defaults = { enabled: false, mode: 'tunnel', profile: Routing.empty, profiles: [{ name: 'SOCKS5', port: PORT }], selected: PORT };
+const defaults = { enabled: false, mode: null, rulesEnabled: null, profile: Routing.empty, profiles: [{ name: 'SOCKS5', port: PORT }], selected: PORT };
 const proxy = chrome.proxy.settings;
 const rtc = chrome.privacy.network.webRTCIPHandlingPolicy;
 const policy = 'disable_non_proxied_udp';
 const menu = chrome.contextMenus;
-const read = () => chrome.storage.local.get(defaults);
+async function read() {
+  const { mode, ...state } = await chrome.storage.local.get(defaults);
+  // Version 1.2 stored one active mode. Preserve its effective route on upgrade.
+  if (state.rulesEnabled === null) {
+    state.rulesEnabled = state.enabled && mode === 'rules';
+    if (state.rulesEnabled) state.enabled = false;
+  }
+  return state;
+}
+
+const script = state => Routing.pac(state.profile, state.enabled ? state.selected : null);
 
 function apply(state) {
-  if (!state.enabled) return proxy.clear({ scope: 'regular' });
-  if (state.mode === 'rules') {
+  if (state.rulesEnabled) {
     return proxy.set({ scope: 'regular', value: {
-      mode: 'pac_script', pacScript: { mandatory: true, data: Routing.pac(state.profile) }
+      mode: 'pac_script', pacScript: { mandatory: true, data: script(state) }
     } });
   }
+  if (!state.enabled) return proxy.clear({ scope: 'regular' });
   const port = state.selected;
   return proxy.set({ scope: 'regular', value: {
     mode: 'fixed_servers',
@@ -41,21 +51,21 @@ const warning = title => badge('!', '#C5221F', title);
 async function rebuild(state) {
   await new Promise(resolve => menu.removeAll(resolve));
   menu.create({ id: 'status', title: 'Проверяю настройки…', contexts: ['action'], enabled: false });
-  for (const [id, title] of [['off', 'Выключено'], ['tunnel', 'Туннель'], ['rules', 'Правила']]) {
-    menu.create({ id, title, type: 'radio', contexts: ['action'],
-      checked: id === (state.enabled ? state.mode : 'off') });
+  for (const [id, title] of [['enabled', 'Общий прокси'], ['rulesEnabled', 'Использовать правила']]) {
+    menu.create({ id, title, type: 'checkbox', contexts: ['action'], checked: state[id] });
   }
+  menu.create({ id: 'off', title: 'Отключить всё', contexts: ['action'], enabled: state.enabled || state.rulesEnabled });
   menu.create({ id: 'profiles', title: 'Туннели', contexts: ['action'] });
   for (const { name, port } of state.profiles) {
     menu.create({ id: String(port), title: name + ' · ' + HOST + ':' + port,
       parentId: 'profiles', contexts: ['action'], type: 'radio', checked: port === state.selected });
   }
   menu.create({ id: 'divider', parentId: 'profiles', type: 'separator', contexts: ['action'] });
-  menu.create({ id: 'check', parentId: 'profiles', title: 'Проверить сейчас', contexts: ['action'], enabled: state.enabled && state.mode === 'tunnel' });
+  menu.create({ id: 'check', parentId: 'profiles', title: 'Проверить сейчас', contexts: ['action'], enabled: state.enabled && !state.rulesEnabled });
   menu.create({ id: 'manage', title: 'Настройки…', contexts: ['action'] });
 }
 
-async function handle({ type, port, name, mode, profile }) {
+async function handle({ type, port, name, key, checked, profile, activate }) {
   const state = await read();
   const previous = { ...state };
   const exists = state.profiles.some(item => item.port === port);
@@ -79,14 +89,18 @@ async function handle({ type, port, name, mode, profile }) {
     case 'save':
       try {
         state.profile = Routing.normalize(profile);
+        if (activate === true) state.rulesEnabled = true;
       } catch (error) {
         return { error: error.message };
       }
       break;
-    case 'mode':
-      if (!['tunnel', 'rules', 'off'].includes(mode)) return { error: 'Неизвестный режим.' };
-      state.enabled = mode !== 'off';
-      if (state.enabled) state.mode = mode;
+    case 'switch':
+      if (!['enabled', 'rulesEnabled'].includes(key) || typeof checked !== 'boolean')
+        return { error: 'Неизвестный переключатель.' };
+      state[key] = checked;
+      break;
+    case 'off':
+      state.enabled = state.rulesEnabled = false;
       break;
     case 'toggle': state.enabled = !state.enabled; break;
     case 'start': break;
@@ -95,8 +109,8 @@ async function handle({ type, port, name, mode, profile }) {
       return state;
   }
   cancelCheck();
-  const changeRoute = type === 'toggle' || type === 'mode' || type === 'start' ||
-    (state.enabled && (state.mode === 'rules' ? type === 'save' : ['select', 'add'].includes(type)));
+  const changeRoute = ['toggle', 'switch', 'off', 'start'].includes(type) ||
+    (state.rulesEnabled && type === 'save') || (state.enabled && ['select', 'add'].includes(type));
   if (changeRoute) await apply(state);
   if (type !== 'start') {
     try {
@@ -106,8 +120,11 @@ async function handle({ type, port, name, mode, profile }) {
       throw error;
     }
   }
-  if (type === 'start') await rtc.set({ value: policy });
-  if (state.enabled && state.mode === 'tunnel') {
+  if (type === 'start' || (state.enabled || state.rulesEnabled) !== (previous.enabled || previous.rulesEnabled)) {
+    if (state.enabled || state.rulesEnabled) await rtc.set({ value: policy });
+    else await rtc.clear({ scope: 'regular' });
+  }
+  if (state.enabled && !state.rulesEnabled) {
     if (!await chrome.alarms.get('ip')) await chrome.alarms.create('ip', { periodInMinutes: 0.5 });
   } else {
     await chrome.alarms.clear('ip');
@@ -137,7 +154,7 @@ const attempted = new Set();
 async function proxyAuth({ isProxy, challenger, requestId }) {
   if (!isProxy || !challenger) return {};
   const state = await read();
-  if (!state.enabled || state.mode !== 'rules') return {};
+  if (!state.rulesEnabled) return {};
   const server = state.profile.proxies.find(p => p.type === 'HTTPS' &&
     p.host === challenger.host.toLowerCase() && p.port === challenger.port);
   if (!server?.username || !server.password ||
@@ -160,14 +177,15 @@ chrome.action.onClicked.addListener(() => enqueue('toggle'));
 chrome.proxy.onProxyError.addListener(() => enqueue('error'));
 proxy.onChange.addListener(() => enqueue('refresh'));
 rtc.onChange.addListener(() => enqueue('refresh'));
-menu.onClicked.addListener(({ menuItemId }) => {
+menu.onClicked.addListener(({ menuItemId, checked }) => {
   if (menuItemId === 'manage') chrome.runtime.openOptionsPage();
   else if (menuItemId === 'check') enqueue('check');
-  else if (['off', 'tunnel', 'rules'].includes(menuItemId)) enqueue('mode', { mode: menuItemId });
+  else if (menuItemId === 'off') enqueue('off');
+  else if (['enabled', 'rulesEnabled'].includes(menuItemId)) enqueue('switch', { key: menuItemId, checked });
   else enqueue('select', { port: Number(menuItemId) });
 });
 chrome.runtime.onMessage.addListener((request, sender, reply) => {
-  if (!['list', 'add', 'remove', 'select', 'save', 'mode'].includes(request.type)) return;
+  if (!['list', 'add', 'remove', 'select', 'save', 'switch', 'off'].includes(request.type)) return;
   enqueue(request.type, request).then(reply);
   return true;
 });
@@ -182,13 +200,14 @@ function cancelCheck() {
   clearTimeout(retry);
 }
 
-async function problem({ selected, mode, profile }) {
+async function problem(state) {
+  const { selected } = state;
   const { levelOfControl, value } = await proxy.get({});
   if (levelOfControl === 'controlled_by_other_extensions') return 'Прокси контролирует другое расширение';
   if (levelOfControl === 'not_controllable') return 'Chrome запрещает менять прокси';
-  if (mode === 'rules') {
+  if (state.rulesEnabled) {
     if (levelOfControl !== 'controlled_by_this_extension' || value.mode !== 'pac_script' ||
-        !value.pacScript?.mandatory || value.pacScript.data !== Routing.pac(profile)) {
+        !value.pacScript?.mandatory || value.pacScript.data !== script(state)) {
       return 'Правила не применяются';
     }
     return;
@@ -208,27 +227,29 @@ function description(state) {
 }
 
 async function refresh(state, type) {
-  if (!state.enabled) {
+  if (!state.enabled && !state.rulesEnabled) {
     cancelCheck();
     const { levelOfControl } = await proxy.get({});
     if (levelOfControl === 'controlled_by_other_extensions') return warning('Прокси контролирует другое расширение');
     if (levelOfControl === 'not_controllable') return warning('Chrome запрещает менять прокси');
     if (levelOfControl === 'controlled_by_this_extension') return warning('Не удалось отключить прокси');
-    return badge('OFF', '#62676E', 'Напрямую');
+    return badge('OFF', '#62676E', 'Обычные настройки Chrome');
   }
   const issue = await problem(state);
   if (issue) {
     cancelCheck();
     return warning(issue);
   }
-  if (state.mode === 'rules') return badge('PAC', '#1857A4', 'Правила');
+  if (state.rulesEnabled) return state.enabled
+    ? badge('PAC+', '#6741A5', 'Правила · остальные через ' + description(state))
+    : badge('PAC', '#1857A4', 'Правила · остальные напрямую');
   if (type === 'error') {
     cancelCheck();
     retry = setTimeout(() => enqueue('retry'), 5000);
     return warning(description(state) + '\nОшибка прокси — проверь SSH-туннель');
   }
   if (current || (type === 'focus' && Date.now() - lastCheck < 3000)) return;
-  if (['mode', 'toggle', 'select', 'add', 'check'].includes(type) || !await chrome.action.getBadgeText({})) {
+  if (['switch', 'toggle', 'select', 'add', 'check'].includes(type) || !await chrome.action.getBadgeText({})) {
     await badge('…', '#596777', description(state) + '\nПроверяю внешний IP…');
   }
   clearTimeout(retry);
@@ -265,7 +286,7 @@ async function finish({ controller, location, code }) {
   if (controller !== current) return;
   current = undefined;
   const state = await read();
-  if (!state.enabled || state.mode !== 'tunnel') return;
+  if (!state.enabled || state.rulesEnabled) return;
   const issue = await problem(state);
   if (issue) return warning(issue);
   if (!location) return warning(description(state) + '\nНет ответа через прокси — проверь туннель или GeoJS');
