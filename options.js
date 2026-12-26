@@ -1,38 +1,198 @@
-const form = document.querySelector('form');
-const message = document.querySelector('#message');
+const $ = selector => document.querySelector(selector);
+const form = $('form');
+const message = $('#message');
+const servers = $('#servers');
+const rules = $('#rules');
+let dirty = false;
 
-async function run(command) {
-  message.textContent = '';
-  try {
-    const { profiles, selected, enabled, error } = await chrome.runtime.sendMessage(command);
-    if (error) throw new Error(error);
-    const list = document.querySelector('#list');
-    list.replaceChildren();
-    for (const { name, port } of profiles) {
-      const active = selected === port;
-      const row = document.createElement('li');
-      const label = document.createElement('span');
-      label.textContent = name + ' · 127.0.0.1:' + port;
-      const pick = document.createElement('button');
-      pick.textContent = active ? (enabled ? 'Выбран' : 'Выбран · OFF') : 'Выбрать';
-      pick.disabled = active;
-      pick.onclick = () => run({ type: 'select', port });
-      const remove = document.createElement('button');
-      remove.textContent = 'Удалить';
-      remove.disabled = active;
-      remove.onclick = () => run({ type: 'remove', port });
-      row.append(label, pick, remove);
-      list.append(row);
-    }
-    if (command.type === 'add') form.reset();
-  } catch (error) {
-    message.textContent = error.message;
-  }
+function status(text, error = false) {
+  message.className = error ? 'error' : '';
+  message.textContent = text;
 }
 
+function changed() {
+  dirty = true;
+  status('Есть несохранённые изменения.');
+}
+
+function action(fn) {
+  return async () => {
+    try { await fn(); }
+    catch (error) { status(error.message, true); }
+  };
+}
+
+function addServer(data) {
+  const row = $('#server').content.firstElementChild.cloneNode(true);
+  const fields = Object.fromEntries([...row.querySelectorAll('[name]')].map(el => [el.name, el]));
+  for (const [key, field] of Object.entries(fields)) field.value = data[key] ?? '';
+  function update() {
+    const local = fields.type.value === 'SOCKS5';
+    fields.host.disabled = fields.username.disabled = fields.password.disabled = local;
+    if (local) {
+      fields.host.value = '127.0.0.1';
+      fields.username.value = fields.password.value = '';
+    }
+  }
+  update();
+  fields.type.onchange = update;
+  // Do not silently reuse a saved secret on a different endpoint.
+  fields.host.oninput = fields.port.oninput = () => { fields.password.value = ''; };
+  fields.id.oninput = () => {
+    for (const select of rules.querySelectorAll('select')) {
+      select.options[1 + [...servers.children].indexOf(row)].text = fields.id.value;
+    }
+  };
+  row.querySelector('button').onclick = () => {
+    const index = 1 + [...servers.children].indexOf(row);
+    for (const select of rules.querySelectorAll('select')) {
+      if (select.selectedIndex === index) return status('Сначала измени связанные маршруты.', true);
+    }
+    for (const select of rules.querySelectorAll('select')) select.remove(index);
+    row.remove();
+    changed();
+  };
+  servers.append(row);
+  for (const select of rules.querySelectorAll('select')) select.add(new Option(data.id));
+}
+
+function names() {
+  return ['DIRECT', ...[...servers.querySelectorAll('[name=id]')].map(el => el.value.trim())];
+}
+
+function addRule(data) {
+  const row = $('#rule').content.firstElementChild.cloneNode(true);
+  row.querySelector('input').value = data.pattern;
+  const select = row.querySelector('select');
+  for (const name of names()) select.add(new Option(name));
+  select.value = data.proxy;
+  const [up, down, remove] = row.querySelectorAll('button');
+  up.onclick = () => {
+    if (row.previousElementSibling) rules.insertBefore(row, row.previousElementSibling);
+    changed();
+  };
+  down.onclick = () => {
+    if (row.nextElementSibling) rules.insertBefore(row.nextElementSibling, row);
+    changed();
+  };
+  remove.onclick = () => { row.remove(); changed(); };
+  rules.append(row);
+}
+
+function render(profile) {
+  servers.replaceChildren();
+  rules.replaceChildren();
+  profile.proxies.forEach(addServer);
+  profile.rules.forEach(addRule);
+  $('#secrets').checked = false;
+}
+
+function draft(includePasswords = true) {
+  const proxies = [...servers.children].map(row => {
+    const p = Object.fromEntries([...row.querySelectorAll('[name]')].map(el => [el.name, el.value]));
+    p.id = p.id.trim();
+    p.port = Number(p.port);
+    return p;
+  });
+  const ids = names();
+  const routes = [...rules.children].map(row => ({
+    pattern: row.querySelector('input').value,
+    proxy: ids[row.querySelector('select').selectedIndex]
+  }));
+  return Routing.normalize({ version: 1, proxies, rules: routes }, includePasswords);
+}
+
+async function run(command) {
+  const state = await chrome.runtime.sendMessage(command);
+  if (state.error) throw new Error(state.error);
+  for (const button of $('#modes').children) {
+    button.setAttribute('aria-pressed', String(button.dataset.mode === (state.enabled ? state.mode : 'off')));
+  }
+  const list = $('#list');
+  list.replaceChildren();
+  for (const { name, port } of state.profiles) {
+    const row = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = name + ' · 127.0.0.1:' + port;
+    for (const [type, text] of [['select', 'Выбрать'], ['remove', 'Удалить']]) {
+      const button = document.createElement('button');
+      button.disabled = port === state.selected;
+      button.textContent = button.disabled && type === 'select' ? 'Выбран' : text;
+      button.onclick = action(() => run({ type, port }));
+      row.append(button);
+    }
+    row.prepend(label);
+    list.append(row);
+  }
+  if (command.type === 'list' && !dirty) render(state.profile);
+  if (command.type === 'add') form.reset();
+}
+
+async function save(activate) {
+  const profile = draft();
+  await run({ type: 'save', profile });
+  dirty = false;
+  render(profile);
+  if (activate) await run({ type: 'mode', mode: 'rules' });
+  status('Профиль сохранён.');
+}
+
+for (const button of $('#modes').children) {
+  button.onclick = action(async () => {
+    const mode = button.dataset.mode;
+    if (mode === 'rules' && dirty) throw new Error('Сначала сохрани изменения в правилах.');
+    await run({ type: 'mode', mode });
+    if (!dirty) status('Режим изменён.');
+  });
+}
+servers.oninput = rules.oninput = changed;
+$('#addProxy').onclick = () => {
+  let index = 1;
+  while (names().includes('proxy' + index)) index++;
+  addServer({ id: 'proxy' + index, type: 'HTTPS', port: 443 });
+  changed();
+};
+$('#addRule').onclick = () => { addRule({ pattern: '', proxy: names()[1] || 'DIRECT' }); changed(); };
+$('#save').onclick = action(() => save(false));
+$('#activate').onclick = action(() => save(true));
+
+function load(text) {
+  let input;
+  try { input = JSON.parse(text); }
+  catch { throw new Error('Не удалось прочитать JSON. Проверь формат.'); }
+  render(Routing.normalize(input));
+  dirty = true;
+  $('#json').value = '';
+  status('Профиль загружен в редактор. Проверь маршруты и пароли перед сохранением.');
+}
+$('#paste').onclick = action(() => load($('#json').value));
+$('#file').onchange = action(async () => {
+  const [file] = $('#file').files;
+  $('#file').value = '';
+  if (!file) return;
+  if (file.size > 2000000) throw new Error('Файл больше 2 МБ.');
+  load(await file.text());
+});
+function serialize() {
+  const text = JSON.stringify(draft($('#secrets').checked));
+  $('#secrets').checked = false;
+  return text;
+}
+$('#copy').onclick = action(async () => {
+  await navigator.clipboard.writeText(serialize());
+  status('JSON скопирован.');
+});
+$('#download').onclick = action(() => {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([serialize()], { type: 'application/json' }));
+  link.download = 'proxygate.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+});
 form.onsubmit = event => {
   event.preventDefault();
-  run({ type: 'add', name: form.elements.label.value.trim(), port: form.elements.port.valueAsNumber });
+  action(() => run({ type: 'add', name: form.elements.label.value.trim(), port: form.elements.port.valueAsNumber }))();
 };
-window.addEventListener('focus', () => run({ type: 'list' }));
-run({ type: 'list' });
+const refresh = action(() => run({ type: 'list' }));
+window.addEventListener('focus', refresh);
+refresh();

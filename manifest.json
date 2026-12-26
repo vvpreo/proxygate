@@ -1,14 +1,16 @@
 {
   "manifest_version": 3,
   "name": "ProxyGate",
-  "version": "1.1.0",
-  "description": "Переключает профиль Chrome между SSH-туннелем и обычными настройками сети.",
+  "version": "1.2.0",
+  "description": "Переключает локальные SOCKS5-туннели или направляет выбранные сайты через HTTPS и SOCKS5 по правилам.",
   "permissions": [
     "proxy",
     "privacy",
     "storage",
     "contextMenus",
-    "alarms"
+    "alarms",
+    "webRequest",
+    "webRequestAuthProvider"
   ],
   "background": {
     "service_worker": "background.js"
@@ -25,6 +27,6 @@
   "options_page": "options.html",
   "minimum_chrome_version": "120",
   "host_permissions": [
-    "https://get.geojs.io/*"
+    "<all_urls>"
   ]
 }

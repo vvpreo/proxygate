@@ -4,6 +4,8 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const manifest = require('../manifest.json');
 const source = fs.readFileSync(require.resolve('../background.js'), 'utf8');
+const routing = fs.readFileSync(require.resolve('../routing.js'), 'utf8');
+const Routing = vm.runInNewContext(routing + '\nRouting');
 const sample = { ip: '192.0.2.1', country_code: 'DE', country: 'Germany' };
 
 function event() {
@@ -37,6 +39,7 @@ function browser(t, saved = {}) {
     async get() { return this.setting; }
   };
   const chrome = {
+    webRequest: { onAuthRequired: event() },
     proxy: { settings: proxy, onProxyError: event() },
     privacy: { network: { webRTCIPHandlingPolicy: rtc } },
     windows: { onFocusChanged: event(), WINDOW_ID_NONE: -1 },
@@ -63,6 +66,7 @@ function browser(t, saved = {}) {
     }
   };
   const context = vm.createContext({
+    importScripts: () => vm.runInContext(routing, context),
     chrome, console, AbortController, clearTimeout,
     setTimeout(fn, ms) {
       const timer = setTimeout(fn, ms);
@@ -79,13 +83,13 @@ function browser(t, saved = {}) {
     await vm.runInContext('pending', context);
   }
   const send = (type, port, name) => new Promise(resolve =>
-    chrome.runtime.onMessage.fire({ type, port, name }, {}, resolve));
+    chrome.runtime.onMessage.fire(typeof type === 'string' ? { type, port, name } : type, {}, resolve));
   return { chrome, ui, menu, proxy, rtc, requests, alarms, settle, send };
 }
 
-test('Only GeoJS is allowed. One SOCKS5 route, no direct fallback', async t => {
-  assert.deepEqual(manifest.host_permissions, ['https://get.geojs.io/*']);
-  const b = browser(t);
+test('One SOCKS5 route, no direct fallback', async t => {
+  assert.deepEqual(manifest.host_permissions, ['<all_urls>']);
+  const b = browser(t, { enabled: true });
   await b.settle();
   assert.deepEqual(b.proxy.state.value, {
     mode: 'fixed_servers',
@@ -102,7 +106,7 @@ test('Only GeoJS is allowed. One SOCKS5 route, no direct fallback', async t => {
 });
 
 test('Old responses cannot overwrite the selected tunnel', async t => {
-  const b = browser(t);
+  const b = browser(t, { enabled: true });
   await b.settle();
   await b.send('add', 1082, 'Second');
   await b.send('add', 1083, 'Third');
@@ -118,7 +122,7 @@ test('Old responses cannot overwrite the selected tunnel', async t => {
 });
 
 test('Failures preserve the proxy, a successful retry restores the badge', async t => {
-  const b = browser(t);
+  const b = browser(t, { enabled: true });
   await b.settle();
   b.requests[0].respond(null);
   await b.settle();
@@ -135,7 +139,7 @@ test('Failures preserve the proxy, a successful retry restores the badge', async
 });
 
 test('OFF persists across worker restarts and never polls', async t => {
-  const saved = {};
+  const saved = { enabled: true };
   const a = browser(t, saved);
   await a.settle();
   a.chrome.action.onClicked.fire();
@@ -153,11 +157,104 @@ test('OFF persists across worker restarts and never polls', async t => {
 });
 
 test('Loss of proxy control cancels the IP check', async t => {
-  const b = browser(t);
+  const b = browser(t, { enabled: true });
   await b.settle();
   b.proxy.state.levelOfControl = 'controlled_by_other_extensions';
   b.proxy.onChange.fire();
   await b.settle();
   assert.ok(b.requests[0].options.signal.aborted);
   assert.match(b.ui.title, /другое расширение/);
+});
+
+const profile = {
+  version: 1,
+  proxies: [
+    { id: 'edge', type: 'HTTPS', host: 'Edge.Example', port: 443, username: 'alice', password: 'p'.repeat(128) },
+    { id: 'local', type: 'SOCKS5', host: '127.0.0.1', port: 1081 }
+  ],
+  rules: [
+    { pattern: 'skip.example.com', proxy: 'DIRECT' },
+    { pattern: '*.EXAMPLE.com:8443', proxy: 'local' },
+    { pattern: '.example.com', proxy: 'edge' },
+    { pattern: 'one.test:443', proxy: 'edge' }
+  ]
+};
+
+test('Fresh install is OFF. PAC takes over without polling and survives restarts', async t => {
+  const saved = {};
+  const b = browser(t, saved);
+  await b.settle();
+  assert.equal(b.ui.text, 'OFF');
+  assert.equal(b.requests.length, 0);
+  await b.send({ type: 'save', profile });
+  assert.equal(b.ui.text, 'OFF');
+  await b.send({ type: 'mode', mode: 'rules' });
+  assert.equal(b.proxy.state.value.mode, 'pac_script');
+  const pac = b.proxy.state.value.pacScript;
+  assert.equal(pac.mandatory, true);
+  assert.ok(!pac.data.includes('alice') && !pac.data.includes('p'.repeat(128)));
+  b.chrome.windows.onFocusChanged.fire(1);
+  b.chrome.alarms.onAlarm.fire({ name: 'ip' });
+  b.chrome.proxy.onProxyError.fire();
+  await b.settle();
+  assert.equal(b.ui.text, 'PAC');
+  assert.equal(b.requests.length, 0);
+  assert.equal(b.alarms.size, 0);
+  const restarted = browser(t, saved);
+  await restarted.settle();
+  assert.equal(restarted.ui.text, 'PAC');
+  assert.equal(restarted.requests.length, 0);
+  await restarted.send({ type: 'mode', mode: 'tunnel' });
+  const request = restarted.requests[0];
+  await restarted.send({ type: 'mode', mode: 'rules' });
+  assert.ok(request.options.signal.aborted);
+  request.respond(sample);
+  await restarted.settle();
+  assert.equal(restarted.ui.text, 'PAC');
+});
+
+test('Generated PAC matches hosts, domain boundaries, precedence and destination ports', () => {
+  const route = vm.runInNewContext(Routing.pac(Routing.normalize(profile)) + '\nFindProxyForURL', {
+    dnsDomainIs: (host, suffix) => host.endsWith(suffix),
+    shExpMatch: (host, pattern) => host.endsWith(pattern.slice(1))
+  });
+  const tls = 'HTTPS edge.example:443';
+  assert.equal(route('https://skip.example.com:8443/', 'skip.example.com'), 'DIRECT');
+  assert.equal(route('https://a.b.example.com:8443/', 'A.B.EXAMPLE.COM:8443'), 'SOCKS5 127.0.0.1:1081');
+  assert.equal(route('https://example.com:8443/', 'EXAMPLE.COM.'), tls);
+  assert.equal(route('https://www.example.com/', 'www.example.com'), tls);
+  assert.equal(route('https://badexample.com/', 'badexample.com'), 'DIRECT');
+  assert.equal(route('https://one.test/', 'one.test'), tls);
+  assert.equal(route('http://one.test/', 'one.test'), 'DIRECT');
+  assert.equal(route('http://one.test:443/', 'one.test'), tls);
+});
+
+test('Export can omit passwords. Invalid or executable profile fields are rejected', () => {
+  const clean = Routing.normalize(profile, false);
+  assert.equal(clean.proxies[0].username, 'alice');
+  assert.ok(!JSON.stringify(clean).includes('password'));
+  assert.deepEqual(Routing.normalize(JSON.parse(JSON.stringify(clean))), clean);
+  for (const patch of [{ password: 'x'.repeat(129) }, { host: 'x"; alert(1)' }, { port: 65536 }]) {
+    assert.throws(() => Routing.normalize({ ...profile, proxies: [{ ...profile.proxies[0], ...patch }, profile.proxies[1]] }));
+  }
+  for (const pattern of ['*example.com', 'example.com:0', 'a.com/path', 'evil";']) {
+    assert.throws(() => Routing.normalize({ ...profile, rules: [{ pattern, proxy: 'edge' }] }));
+  }
+});
+
+test('Only the selected HTTPS proxy receives credentials, once per request', async t => {
+  const b = browser(t, { enabled: true, mode: 'rules', profile: Routing.normalize(profile) });
+  await b.settle();
+  const auth = patch => new Promise(resolve => b.chrome.webRequest.onAuthRequired.fire({
+    requestId: '42', isProxy: true, challenger: { host: 'EDGE.example', port: 443 }, ...patch
+  }, result => resolve(structuredClone(result))));
+  assert.deepEqual(await auth({ isProxy: false }), {});
+  assert.deepEqual(await auth({ challenger: { host: 'other.example', port: 443 } }), {});
+  assert.deepEqual(await auth({ challenger: { host: 'edge.example', port: 80 } }), {});
+  assert.deepEqual(await auth({}), { authCredentials: { username: 'alice', password: 'p'.repeat(128) } });
+  assert.deepEqual(await auth({}), { cancel: true });
+  b.proxy.state.levelOfControl = 'controlled_by_other_extensions';
+  assert.deepEqual(await auth({ requestId: '43' }), {});
+  await b.send({ type: 'mode', mode: 'off' });
+  assert.deepEqual(await auth({ requestId: '44' }), {});
 });

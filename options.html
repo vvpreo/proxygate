@@ -4,27 +4,87 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ProxyGate — настройки</title>
 <style>
-  :root {color-scheme:light dark}
-  body {max-width:540px; margin:8vh auto; padding:0 20px; font:15px/1.5 system-ui}
-  h1 {font-size:24px} h2 {font-size:18px; margin-top:32px}
-  label {display:block; margin:10px 0}
-  button,input {font:inherit; padding:7px 12px; border:1px solid #8888; border-radius:8px}
-  button {cursor:pointer} button:disabled {cursor:default}
-  input {width:100%; box-sizing:border-box; margin-top:4px}
-  li {display:flex; align-items:center; gap:10px; padding:12px 0; border-bottom:1px solid #8885}
-  span {flex:1; overflow-wrap:anywhere} ul {padding:0}
-  button[type=submit] {background:#2156ac; color:white}
-  #message {color:#d54b31}
+  :root {color-scheme: light dark; --accent:light-dark(#1d57a4,#99c6ff)}
+  body {max-width:940px;margin:24px auto;padding:0 22px 60px;font:15px/1.5 system-ui}
+  header,.bar,li,form,.row {display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+  header,.bar {justify-content:space-between}
+  h1,h2,p,ul {margin:0} h1 {font-size:26px} h2 {font-size:19px}
+  section,details {padding:18px 0;border-bottom:1px solid #8885}
+  p {margin:8px 0 14px;opacity:.85} ul {padding:0}
+  li,.row,form {margin-top:12px} li span {flex:1;overflow-wrap:anywhere}
+  input,button,select {box-sizing:border-box;font:inherit;padding:8px 10px;border:1px solid #80889488;border-radius:7px;min-width:0}
+  button,summary,select {cursor:pointer} button:hover {border-color:currentColor}
+  button:disabled {cursor:default;opacity:.55}
+  button.primary,[aria-pressed=true] {background:#195ab3;color:white;border-color:#195ab3}
+  label {font-size:13px;flex:1 1 94px;min-width:0}
+  label input:not([type=checkbox]),label select {display:block;width:100%;margin-top:4px;font-size:15px}
+  .wide {flex:2 1 150px}.port {flex:0 1 94px}
+  .row,form {align-items:end} .row {padding:10px;background:#8088940e;border-radius:10px}
+  #message {position:sticky;top:0;z-index:1;background:Canvas;padding:8px 0;color:var(--accent);margin:0;opacity:1}
+  #message.error {color:light-dark(#a62316,#ff9084)}
+  summary {font-weight:600} .actions {display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+  input[type=file] {max-width:100%}
+  @media(max-width:700px){label {flex-basis:40%} header {gap:18px}}
 </style>
-<h1>ProxyGate</h1>
-<p>Выбери один локальный SOCKS5. Переключаться можно и правой кнопкой по значку расширения.</p>
-<ul id="list"></ul>
-<h2>Добавить туннель</h2>
-<form>
-  <label>Название<input name="label" placeholder="Дом" required maxlength="40"></label>
-  <label>Порт на 127.0.0.1<input name="port" type="number" min="1" max="65535" required placeholder="1082"></label>
-  <button type="submit">Добавить и выбрать</button>
-</form>
+<header>
+  <h1>ProxyGate</h1>
+  <div id="modes" role="group" aria-label="Активный режим">
+    <button data-mode="off">OFF</button>
+    <button data-mode="tunnel">Туннель</button>
+    <button data-mode="rules">Правила</button>
+  </div>
+</header>
 <p id="message" role="status"></p>
+<section>
+  <div class="bar"><h2>Прокси для правил</h2><button id="addProxy">+ Прокси</button></div>
+  <p>HTTPS подключается к серверу по TLS. Для локального SOCKS5 нужен только порт.</p>
+  <div id="servers"></div>
+</section>
+<section>
+  <div class="bar"><h2>Маршруты</h2><button id="addRule">+ Правило</button></div>
+  <p>Первое совпадение сверху определяет маршрут. Остальные запросы идут напрямую.<br>
+  <code>example.com</code> — точный адрес, <code>.example.com</code> — с поддоменами,
+  <code>*.example.com</code> — только поддомены, <code>*</code> — все. Можно добавить <code>:8443</code>.</p>
+  <div id="rules"></div>
+  <div class="actions"><button class="primary" id="save">Сохранить профиль</button>
+    <button id="activate">Сохранить и включить правила</button></div>
+</section>
+<details>
+  <summary>Импорт и экспорт профиля правил</summary>
+  <p>Импорт заменит черновик. Проверь адреса серверов перед сохранением. Используй только доверенные профили.</p>
+  <label>Строка JSON<input id="json" type="password" autocomplete="off" placeholder="Вставь профиль"></label>
+  <div class="actions"><button id="paste">Загрузить строку</button><input id="file" type="file" aria-label="Импорт JSON" accept=".json,application/json"></div>
+  <label><input type="checkbox" id="secrets"> Включить пароли в экспорт открытым текстом</label>
+  <div class="actions"><button id="copy">Копировать JSON</button><button id="download">Скачать JSON</button></div>
+</details>
+<section>
+  <h2>Туннель для всех сайтов</h2>
+  <p>Выбери локальный SOCKS5 на 127.0.0.1. В этом режиме GeoJS получает IP выхода.</p>
+  <ul id="list"></ul>
+  <form>
+    <label class="wide">Название<input name="label" placeholder="Дом" required maxlength="40"></label>
+    <label>Порт<input name="port" type="number" min="1" max="65535" required placeholder="1082"></label>
+    <button type="submit">Добавить и выбрать</button>
+  </form>
+</section>
+<template id="server">
+  <div class="row">
+    <label>Имя<input name="id" maxlength="40" placeholder="office"></label>
+    <label>Тип<select name="type"><option>HTTPS</option><option>SOCKS5</option></select></label>
+    <label class="wide">Хост<input name="host" placeholder="proxy.example.com"></label>
+    <label class="port">Порт<input name="port" type="number" min="1" max="65535"></label>
+    <label>Логин<input name="username" autocomplete="off" maxlength="128"></label>
+    <label>Пароль<input name="password" type="password" autocomplete="new-password" maxlength="128"></label>
+    <button title="Удалить прокси">×</button>
+  </div>
+</template>
+<template id="rule">
+  <div class="row">
+    <label class="wide">Адрес<input name="pattern" placeholder=".example.com"></label>
+    <label>Маршрут<select name="proxy"></select></label>
+    <button title="Выше">↑</button><button title="Ниже">↓</button><button title="Удалить правило">×</button>
+  </div>
+</template>
+<script src="routing.js"></script>
 <script src="options.js"></script>
 </html>
